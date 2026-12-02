@@ -27,6 +27,23 @@ upserts. `ensure_time_dimension` normalizes timezone-aware datetimes to UTC hour
 boundaries and maps shifts as 06:00–13:59, 14:00–21:59, and 22:00–05:59 UTC.
 Analytical accessors return lists of dictionaries keyed by their selected columns.
 
+## Pandas ETL and Airflow
+
+`warehouse.etl.run_cnc_etl_pipeline` implements Seam 2 and returns Pandas
+DataFrames for all four dimensions, three fact tables, and `dq_audit_summary`.
+It normalizes and imputes the six audited fault categories, computes hourly
+Health Index and 48-hour OLS RUL, and emits critical vibration, maintenance,
+and unplanned-downtime records. `load_cnc_etl_result` sends these datasets
+through `WarehouseLoader`.
+
+The Compose stack runs the `cnc_pandas_etl` DAG hourly with Airflow
+`LocalExecutor`; it can also be triggered from the Airflow web UI at
+`http://localhost:8080`. Run the Seam 2 tests with:
+
+```sh
+python -m pytest tests/test_etl_seam.py -q
+```
+
 Install the DB-API drivers for the MySQL and PostgreSQL connections with:
 
 ```sh
