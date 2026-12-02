@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="CNC predictive maintenance and data quality dashboard">
+    <title>CNC Reliability | Predictive Maintenance</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark">C</span>
+        <span><strong>CNC RELIABILITY</strong><small>Predictive maintenance control room</small></span>
+      </a>
+      <div class="top-actions">
+        <span class="live-indicator"><i></i> LIVE MONITORING</span>
+        <span id="last-updated" class="muted">Memuat data...</span>
+        <button id="refresh-etl" class="button button-primary" type="button">Trigger Manual ETL Refresh</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-heading">
+        <div>
+          <p class="eyebrow">INDUSTRIAL ANALYTICS / TOPIK 2A</p>
+          <h1>Machine health overview</h1>
+          <p class="muted">Pantau kondisi lini CNC, prediksi umur pakai, dan tindak lanjut kualitas data.</p>
+        </div>
+        <div class="threshold-chip"><span></span> Batas kritis getaran <strong>7.1 mm/s</strong></div>
+      </section>
+
+      <div id="maintenance-alerts" class="maintenance-alerts" aria-live="polite"></div>
+      <div id="page-error" class="error-banner" role="alert" hidden></div>
+
+      <section class="section-block">
+        <div class="section-title">
+          <div><p class="eyebrow">LIVE / SPARK STREAMING</p><h2>Status mesin</h2></div>
+          <span class="section-meta">Window 1 menit &middot; 10 menit &middot; refresh 4 detik</span>
+        </div>
+        <div id="machine-grid" class="machine-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-title">
+          <div><p class="eyebrow">HISTORICAL / DATA WAREHOUSE</p><h2>Tren dan signature</h2></div>
+          <span id="history-range" class="section-meta">Riwayat 7 hari</span>
+        </div>
+        <div class="chart-grid">
+          <article class="panel panel-wide">
+            <div class="panel-heading"><div><h3>Degradasi getaran</h3><p>Proyeksi linear menuju ambang kritis 7.1 mm/s</p></div><span class="legend-line">Vibration RMS</span></div>
+            <div id="vibration-chart" class="chart" role="img" aria-label="Grafik tren degradasi getaran dan proyeksi RUL"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading"><div><h3>Health Index harian</h3><p>Rata-rata per mesin, skala 0–100</p></div></div>
+            <div id="health-chart" class="chart" role="img" aria-label="Grafik Health Index harian"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading"><div><h3>Downtime & alert</h3><p>Ranking aset dari warehouse</p></div></div>
+            <div id="ranking-chart" class="chart" role="img" aria-label="Ranking downtime dan jumlah alert"></div>
+          </article>
+          <article class="panel panel-wide">
+            <div class="panel-heading"><div><h3>Produksi per jam</h3><p>Parts diproduksi per mesin dan production shift</p></div></div>
+            <div id="production-chart" class="chart chart-table"></div>
+          </article>
+          <article class="panel panel-wide">
+            <div class="panel-heading"><div><h3>Event downtime tidak terencana</h3><p>Data dari fact_downtime_event</p></div></div>
+            <div id="downtime-table" class="table-wrap"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-title">
+          <div><p class="eyebrow">DATA QUALITY / AIRFLOW ETL</p><h2>Rekonsiliasi audit</h2></div>
+          <span class="section-meta">Injection Audit Log vs. data yang tertangkap ETL</span>
+        </div>
+        <div class="chart-grid dq-grid">
+          <article class="panel panel-wide">
+            <div class="panel-heading"><div><h3>Fault category reconciliation</h3><p>Catch rate = jumlah tertangkap / jumlah disisipkan</p></div></div>
+            <div id="dq-chart" class="chart chart-table"></div>
+          </article>
+          <article class="panel dq-summary">
+            <p class="eyebrow">TOTAL AUDIT</p>
+            <div id="dq-totals" class="dq-total-cards"></div>
+            <p id="dq-processed" class="muted small"></p>
+          </article>
+        </div>
+      </section>
+      <footer>Dashboard CNC &middot; sumber live: rt_window_metrics / rt_active_alerts &middot; historis: cnc_dwh</footer>
+    </main>
+    <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+  </body>
+</html>
