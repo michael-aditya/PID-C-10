@@ -306,6 +306,12 @@ class PostgresDashboardRepository:
                     (5, 'inconsistent_format'),
                     (6, 'late_event')
             ),
+            latest_run AS (
+                SELECT run_id
+                FROM dq_audit_summary
+                ORDER BY processed_at DESC, audit_summary_key DESC
+                LIMIT 1
+            ),
             totals AS (
                 SELECT fault_type,
                        SUM(injected_count) AS injected_count,
@@ -313,6 +319,7 @@ class PostgresDashboardRepository:
                        SUM(unmatched_count) AS unmatched_count,
                        MAX(processed_at) AS processed_at
                 FROM dq_audit_summary
+                JOIN latest_run USING (run_id)
                 GROUP BY fault_type
             )
             SELECT categories.fault_type,
@@ -347,6 +354,12 @@ class PostgresDashboardRepository:
         dag_run_id = "dashboard__" + datetime.now(timezone.utc).strftime(
             "%Y%m%dT%H%M%S"
         ) + "__" + uuid4().hex[:8]
+        unpause_request = Request(
+            self._airflow_api_url + "/dags/cnc_pandas_etl",
+            data=json.dumps({"is_paused": False}).encode("utf-8"),
+            method="PATCH",
+            headers=self._airflow_headers(),
+        )
         body = json.dumps({"dag_run_id": dag_run_id, "conf": {}}).encode("utf-8")
         request = Request(
             self._airflow_api_url + "/dags/cnc_pandas_etl/dagRuns",
@@ -355,6 +368,8 @@ class PostgresDashboardRepository:
             headers=self._airflow_headers(),
         )
         try:
+            with urlopen(unpause_request, timeout=15):
+                pass
             with urlopen(request, timeout=15) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except (HTTPError, URLError, TimeoutError, ValueError) as error:

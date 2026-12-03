@@ -278,11 +278,13 @@ class TestCncEtlSeam(unittest.TestCase):
         compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
         dag = (root / "airflow" / "dags" / "cnc_etl_dag.py").read_text(encoding="utf-8")
         self.assertIn("AIRFLOW__CORE__EXECUTOR: LocalExecutor", compose)
+        self.assertIn('AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"', compose)
         self.assertIn("airflow-scheduler:", compose)
         self.assertIn("airflow-webserver:", compose)
         self.assertIn('"8080:8080"', compose)
         self.assertIn('schedule="@hourly"', dag)
         self.assertIn("catchup=False", dag)
+        self.assertIn("is_paused_upon_creation=False", dag)
         self.assertIn('task_id="extract_clean_analyze_load"', dag)
 
     def test_loader_adapter_uses_existing_warehouse_loader(self):
@@ -308,6 +310,21 @@ class TestCncEtlSeam(unittest.TestCase):
             loader_type.return_value.upsert_alerts.return_value = expected["alert_rows"]
             loader_type.return_value.upsert_dq_audit_summaries.return_value = 6
             actual = load_cnc_etl_result(self.result, object(), object())
+            alert_records = loader_type.return_value.upsert_alerts.call_args.args[0]
+            self.assertTrue(
+                any(
+                    row["failure_code"] == "UNPLANNED_DOWNTIME"
+                    and row["threshold_value"] is None
+                    for row in alert_records
+                )
+            )
+            downtime_records = loader_type.return_value.upsert_downtime_events.call_args.args[0]
+            self.assertTrue(
+                any(
+                    row["status"] == "OPEN" and row["end_time"] is None and row["duration_minutes"] is None
+                    for row in downtime_records
+                )
+            )
         self.assertEqual(actual, expected)
 
 

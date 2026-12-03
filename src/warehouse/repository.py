@@ -80,12 +80,19 @@ WITH categories(sort_order, fault_type) AS (
         (5, 'inconsistent_format'),
         (6, 'late_event')
 ),
+latest_run AS (
+    SELECT run_id
+    FROM dq_audit_summary
+    ORDER BY processed_at DESC, audit_summary_key DESC
+    LIMIT 1
+),
 totals AS (
     SELECT fault_type,
            SUM(injected_count) AS injected_count,
            SUM(caught_count) AS caught_count,
            SUM(unmatched_count) AS unmatched_count
     FROM dq_audit_summary
+    JOIN latest_run USING (run_id)
     GROUP BY fault_type
 )
 SELECT categories.fault_type,

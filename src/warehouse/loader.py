@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from typing import Any, Iterable, Iterator, Mapping, NamedTuple, Protocol, Sequence
 
 
@@ -141,15 +142,34 @@ def _read_mysql_records(connection: Connection, query: str) -> list[dict[str, An
         if cursor.description is None:
             raise RuntimeError("Master-data query did not return column metadata")
         columns = [column[0] for column in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        rows = cursor.fetchall()
+        return [
+            dict(row) if isinstance(row, Mapping) else dict(zip(columns, row))
+            for row in rows
+        ]
     finally:
         cursor.close()
 
 
+def _clean_scalar(value: Any) -> Any:
+    if value is None or type(value).__name__ == "NaTType":
+        return None
+    if hasattr(value, "to_pydatetime"):
+        value = value.to_pydatetime()
+    elif hasattr(value, "item") and not isinstance(value, datetime):
+        value = value.item()
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    return value
+
+
 def _as_utc(value: datetime, field_name: str) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
+    cleaned = _clean_scalar(value)
+    if not isinstance(cleaned, datetime):
+        raise ValueError("%s must be a valid datetime" % field_name)
+    if cleaned.tzinfo is None or cleaned.utcoffset() is None:
         raise ValueError("%s must be timezone-aware" % field_name)
-    return value.astimezone(timezone.utc)
+    return cleaned.astimezone(timezone.utc)
 
 
 def _hour_start(value: datetime, field_name: str, require_aligned: bool = False) -> datetime:
@@ -160,7 +180,7 @@ def _hour_start(value: datetime, field_name: str, require_aligned: bool = False)
 
 
 def _record_values(record: Mapping[str, Any], fields: Sequence[str]) -> tuple[Any, ...]:
-    return tuple(record.get(field) for field in fields)
+    return tuple(_clean_scalar(record.get(field)) for field in fields)
 
 
 def _execute_upserts(
@@ -327,7 +347,7 @@ class WarehouseLoader:
                 hour_start = _hour_start(record["hour_start"], "hour_start", require_aligned=True)
                 time_key = self._time_key(cursor, hour_start)
                 measures = tuple(
-                    record.get(field, 0 if field == "reading_count" else None)
+                    _clean_scalar(record.get(field, 0 if field == "reading_count" else None))
                     for field in HOURLY_MEASURES
                 )
                 values.append((machine_key, time_key) + measures)
@@ -358,7 +378,7 @@ class WarehouseLoader:
         with _transaction(self._postgres_connection) as cursor:
             for record in rows:
                 start_time = _as_utc(record["start_time"], "start_time")
-                end_time = record.get("end_time")
+                end_time = _clean_scalar(record.get("end_time"))
                 if end_time is not None:
                     end_time = _as_utc(end_time, "end_time")
                     if end_time < start_time:
@@ -373,9 +393,10 @@ class WarehouseLoader:
                         self._failure_type_key(cursor, record["failure_code"]),
                         start_time,
                         end_time,
-                        record.get("duration_minutes"),
-                        record.get("status", "CLOSED" if end_time is not None else "OPEN"),
-                        record.get("description"),
+                        _clean_scalar(record.get("duration_minutes")),
+                        _clean_scalar(record.get("status"))
+                        or ("CLOSED" if end_time is not None else "OPEN"),
+                        _clean_scalar(record.get("description")),
                     )
                 )
             _execute_upserts(
@@ -419,10 +440,10 @@ class WarehouseLoader:
                         self._failure_type_key(cursor, record["failure_code"]),
                         event_timestamp,
                         record["severity"],
-                        record.get("metric_value"),
-                        record.get("threshold_value"),
+                        _clean_scalar(record.get("metric_value")),
+                        _clean_scalar(record.get("threshold_value")),
                         record.get("source_layer", "BATCH"),
-                        json.dumps(record.get("details", {})),
+                        json.dumps(record.get("details") or {}),
                     )
                 )
             cursor.executemany(
@@ -446,10 +467,10 @@ class WarehouseLoader:
             (
                 record["run_id"],
                 record["fault_type"],
-                record.get("injected_count", 0),
-                record.get("caught_count", 0),
-                record.get("unmatched_count", 0),
-                json.dumps(record.get("details", {})),
+                _clean_scalar(record.get("injected_count", 0)) or 0,
+                _clean_scalar(record.get("caught_count", 0)) or 0,
+                _clean_scalar(record.get("unmatched_count", 0)) or 0,
+                json.dumps(record.get("details") or {}),
             )
             for record in rows
         ]

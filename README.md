@@ -1,169 +1,184 @@
-# Proyek Akhir Pengolahan dan Integrasi Data
+# PID-C-10 — Industrial Predictive Maintenance: Lini Produksi CNC (Topik 2A)
 
-Proyek kelompok penutup mata kuliah PID. Selama 10 minggu Anda telah mempelajari MySQL, MongoDB, ETL-Pandas, data quality, data warehouse, Airflow, batch dan stream processing, Kafka, IoT-Kafka, dan Spark. Proyek ini menggabungkan **seluruh materi tersebut** menjadi satu _pipeline_ data _end-to-end_ untuk sistem siber-fisik.
+Pipeline data *end-to-end* untuk pemantauan siber-fisik dan *predictive maintenance* pada **10 mesin CNC (`CNC-01` s/d `CNC-10`)** dengan **30 perangkat sensor simulasi** (`vibration`, `spindle`, dan `production_counter`), dibangun menggunakan Docker Compose untuk Tugas Akhir mata kuliah **Pengolahan dan Integrasi Data (PID)**.
 
-## Ketentuan Umum
+Dokumen spesifikasi topik dan rubrik penilaian dapat dilihat pada [TOPIK-2.md](TOPIK-2.md), [SPEC.md](SPEC.md), dan [RUBRIK.md](RUBRIK.md).
 
-- Kelompok terdiri dari **3–4 mahasiswa**.
-- Terdapat **5 topik**, masing-masing dengan **Varian A dan Varian B**. Setiap kelompok mengerjakan satu varian sesuai pemetaan dosen.
-- Semua data berasal dari **simulator Python buatan kelompok sendiri**. Tidak memakai perangkat keras fisik.
-- Seluruh sistem berjalan **lokal dengan Docker Compose** tanpa layanan cloud berbayar dan harus dapat dijalankan ulang di komputer dosen.
-- Dua kelompok pada topik yang sama mengerjakan varian berbeda dan **wajib membangun simulator serta kode masing-masing**.
+---
 
-## Daftar Topik
-
-| No  | Topik                                                  | Varian A              | Varian B              |
-| --- | ------------------------------------------------------ | --------------------- | --------------------- |
-| 1   | [Smart Building Energy](TOPIK-1.md)                    | Gedung perkantoran    | Rumah sakit           |
-| 2   | [Industrial Predictive Maintenance](TOPIK-2.md)        | Lini produksi CNC     | Stasiun pompa air     |
-| 3   | [Smart Greenhouse / Precision Agriculture](TOPIK-3.md) | Greenhouse hidroponik | Irigasi lahan terbuka |
-| 4   | [Fleet Telematics](TOPIK-4.md)                         | Bus kota              | Truk logistik         |
-| 5   | [Data Center / Network Telemetry](TOPIK-5.md)          | Rak server            | Jaringan kampus       |
-
-## Pemetaan Kelompok
-
-Diisi oleh dosen.
-
-| Topik                                 | Varian A   | Varian B   |
-| ------------------------------------- | ---------- | ---------- |
-| 1 — Smart Building Energy             | PID-C-\_\_ | PID-C-\_\_ |
-| 2 — Industrial Predictive Maintenance | PID-C-\_\_ | PID-C-\_\_ |
-| 3 — Smart Greenhouse / Agriculture    | PID-C-\_\_ | PID-C-\_\_ |
-| 4 — Fleet Telematics                  | PID-C-\_\_ | PID-C-\_\_ |
-| 5 — Data Center / Network Telemetry   | PID-C-\_\_ | PID-C-\_\_ |
-
-## Core Stack (Wajib untuk Semua Topik)
+## 1. Arsitektur End-to-End
 
 ```text
-Simulator Python ──MQTT──▶ Bridge ──▶ Kafka ──▶ Spark Structured Streaming ──▶ Alert + agregat real-time
-                                         │                                          │
-                                         ▼                                          ▼
-                                   MongoDB (raw)                              Dashboard
-                                         │                                 (Grafana / Flask)
-                                         ▼                                          ▲
-  MySQL (master data) ──▶ Airflow DAG: ETL Pandas + data quality ──▶ Data warehouse (star schema)
+Simulator Python (30 sensor, 1 msg/dtk + backfill 7 hari + 6 tipe dirty data)
+   │
+   ├──(Out-of-Band Audit & Backfill)───────────────────────┐
+   │                                                       ▼
+   └──MQTT (`mosquitto`)──▶ Bridge Python ──▶ MongoDB (`cnc_raw`: telemetry_raw & injection_audit_log)
+                                  │                        │
+                                  ▼                        ▼
+                        Kafka (`cnc.telemetry.raw`)   Airflow DAG (`cnc_pandas_etl`, @hourly)
+                                  │                   + MySQL (`cnc_master`: machine & device)
+                                  ▼                        │
+                     Spark Structured Streaming            │ (6 aturan DQ, Health Index, OLS RUL 48 jam)
+                     (Tumbling window 1m & 10m + alert)    │
+                                  │                        ▼
+                                  └─────────▶ PostgreSQL (`cnc_dwh`: Star Schema + rt_* tables)
+                                                           │
+                                                           ▼
+                                              Flask Dashboard (`http://localhost:5000`)
 ```
 
-| Komponen          | Ketentuan                                                             | Modul rujukan                    |
-| ----------------- | --------------------------------------------------------------------- | -------------------------------- |
-| Simulator         | Python, publish JSON ke MQTT, menyisipkan data kotor                  | `iot-kafka/`                     |
-| Ingestion         | MQTT → Kafka (bridge)                                                 | `iot-kafka/`, `stream/`          |
-| Stream processing | Spark Structured Streaming: agregasi _windowed_ dan alert real-time   | `spark/`, `batch-stream/`        |
-| Raw storage       | MongoDB menyimpan pesan mentah                                        | `mongo/`                         |
-| Master data       | MySQL menyimpan data referensi (perangkat, lokasi, ambang batas)      | `Mysql/`                         |
-| Batch ETL         | Pandas dengan pemeriksaan dan penanganan data quality                 | `ETL-Pandas/`, `data-quality/`   |
-| Orkestrasi        | Airflow DAG terjadwal untuk ETL dan pemuatan warehouse                | `airflow/`                       |
-| Data warehouse    | Star schema (minimal 1 tabel fakta, 3 dimensi), PostgreSQL atau MySQL | `Load-data ke warehouse/`        |
-| Dashboard         | Grafana atau Flask, menampilkan tampilan real-time **dan** historis   | `iot-kafka/`, `spark/`, `steam/` |
+### Komponen Utama & Tantangan Signature
+- **Skala Simulasi**: 10 mesin CNC × 3 sensor = **30 perangkat** (~1 pesan/detik/perangkat pada jalur *live*), ditambah *seeding* otomatis **7 hari data historis** saat *startup* dengan skenario degradasi bertahap pada `CNC-03` (mencapai ambang kritis `7.1 mm/s` dan status `DOWN`), `CNC-07` (`RUL < 48 jam`, memicu `MAINTENANCE_DUE_RUL`), dan `CNC-09` (awal keausan).
+- **6 Jenis Data Kotor Terkendali**: `missing_value`, `duplicate`, `out_of_range`, `stuck_sensor` ($\ge 4$ nilai identik berturut-turut), `inconsistent_format`, dan `late_event` (`> 120 detik`), direkonsiliasi terhadap `injection_audit_log`.
+- **Master Data & Data Warehouse (Star Schema)**:
+  - **MySQL (`cnc_master`)**: Tabel referensi `machine` (10 mesin) dan `device` (30 sensor beserta satuan dan ambang batas).
+  - **PostgreSQL (`cnc_dwh`)**: 4 dimensi (`dim_machine`, `dim_sensor`, `dim_time`, `dim_failure_type`), 3 tabel fakta (`fact_machine_hourly`, `fact_downtime_event`, `fact_alert`), tabel rekonsiliasi `dq_audit_summary`, serta tabel *serving* streaming (`rt_window_metrics`, `rt_active_alerts`).
+- **Tantangan Signature Topik 2A**:
+  1. **Composite Health Index (`0–100`)**: Skor kesehatan komposit berbobot **50% getaran (`vibration_rms_mms`)**, **30% suhu spindel (`spindle_temp_c`)**, dan **20% beban spindel (`load_pct`)**.
+  2. **Estimasi RUL (*Remaining Useful Life*)**: Regresi linier OLS pada jendela **48 jam terakhir** tren getaran per jam menuju ambang kritis ISO 10816 (`7.1 mm/s`), dibatasi maksimum `168 jam`, bernilai `0` saat mesin `DOWN`, dan menerbitkan peringatan `MAINTENANCE_DUE_RUL` bila `RUL < 48 jam`.
 
-## Skala Minimum
+---
 
-- Minimal **20 perangkat simulasi**.
-- Laju sekitar **1 pesan per detik per perangkat**.
-- Minimal **7 hari data historis** hasil _backfill_ untuk warehouse dan DAG.
-- Minimal **3 jenis data kotor** yang disisipkan simulator secara sengaja dan terkontrol (persentase dapat diatur), dipilih dari:
-  - nilai hilang (_missing_/`null`)
-  - pesan duplikat
-  - nilai di luar rentang fisik (_out-of-range_)
-  - pesan terlambat atau tidak berurutan (_late/out-of-order_)
-  - format tidak konsisten (satuan, huruf besar-kecil, format waktu)
+## 2. Pembagian Peran Tim (`PID-C-10`)
 
-Pipeline wajib **mendeteksi, melaporkan, dan menangani** setiap jenis data kotor tersebut. Laporan harus menyebutkan berapa yang disisipkan dan berapa yang tertangkap.
+| Anggota | Peran & Tanggung Jawab | Komponen Kode Utama |
+| :--- | :--- | :--- |
+| **Anggota 1** | Ingestion & Stream Processing | `src/simulator/`, `src/bridge/`, `src/mosquitto/`, `src/spark/` (Tiket 01 & 02) |
+| **Anggota 2** | Storage, Master Data & Star Schema Warehouse | `src/mysql/`, `src/postgres/`, `src/warehouse/loader.py`, `src/warehouse/repository.py` (Tiket 03 & 04) |
+| **Anggota 3** | Orchestration, Data Quality, Signature Analytics & Dashboard | `airflow/`, `src/warehouse/etl.py`, `src/dashboard/`, `laporan.md`, `refleksi/` (Tiket 05 & 06) |
 
-## Tantangan Signature
+---
 
-Setiap varian memiliki satu **tantangan signature** khas domain (lihat berkas topik). Tantangan ini dikerjakan dengan metode **berbasis aturan atau statistik** (ambang batas, z-score, rata-rata bergerak, tren linear). Model machine learning bersifat **opsional sebagai bonus**.
+## 3. Cara Menjalankan Sistem dari Nol
 
-## Milestone
+### Prasyarat
+- **Docker Engine** & **Docker Compose v2** (`docker compose version`)
+- RAM bebas minimal ~4–6 GB untuk menjalankan seluruh kontainer secara lokal
+- Port lokal tersedia: `5000` (Dashboard), `8080` (Airflow), `1883` (MQTT), `9092` (Kafka), `27017` (MongoDB), `3306` (MySQL), `5432` (PostgreSQL)
+- Jalankan Docker Compose dari terminal host/WSL dengan Docker Desktop aktif, bukan dari Docker-in-Docker dalam Dev Container.
 
-Setiap milestone diperiksa dengan daftar _pass/fail_.
+### Langkah Eksekusi
 
-| Minggu | Milestone    | Item yang diperiksa                                                                                                                                          |
-| ------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| W1     | Proposal     | 1. Diagram arsitektur · 2. Daftar perangkat dan skema pesan · 3. Pembagian peran · 4. Varian yang dikerjakan                                                 |
-| W3     | Checkpoint 1 | 1. Simulator publish ke MQTT → Kafka · 2. Spark streaming menghasilkan agregat _windowed_ · 3. Data mentah masuk MongoDB                                     |
-| W5     | Checkpoint 2 | 1. Airflow DAG menjalankan ETL dengan data quality · 2. Warehouse star schema terisi · 3. Dashboard real-time dan historis · 4. Tantangan signature berjalan |
-| W6     | Final        | 1. Demo penuh · 2. Laporan · 3. Slide dan video demo · 4. Refleksi individu                                                                                  |
+1. **Masuk ke folder proyek dan periksa Docker**
+   ```bash
+   cd "/path/ke/ai-driven-coding/Tugas Akhir"
+   docker compose version
+   docker info
+   docker compose config --quiet
+   ```
+   Ganti path dengan lokasi clone. Semua service memiliki nilai default lokal,
+   jadi `.env` opsional. Jika ingin mengubahnya, salin `.env.example` ke `.env`
+   dan jangan bagikan atau commit kredensial lokal.
 
-## Pembagian Peran (Disarankan)
+2. **Nyalakan database dan broker terlebih dahulu**
+   ```bash
+   docker compose up -d mysql postgres mongodb mosquitto kafka
+   docker compose ps -a
+   ```
+   Tunggu kelima service berstatus `healthy` sebelum lanjut. Jika ada yang
+   `unhealthy` atau `exited`, lihat log dengan
+   `docker compose logs --tail=80 NAMA_SERVICE`.
 
-| Peran                        | Tanggung jawab utama                               |
-| ---------------------------- | -------------------------------------------------- |
-| Ingestion & Streaming        | Simulator, MQTT, Kafka, Spark Structured Streaming |
-| Storage & Warehouse          | MongoDB, MySQL, desain dan pemuatan star schema    |
-| Orchestration & Data Quality | Airflow DAG, ETL Pandas, pemeriksaan data quality  |
-| Dashboard & Integration      | Dashboard, Docker Compose, integrasi end-to-end    |
+3. **Mulai simulator dan bridge**
+   ```bash
+   docker compose up --build -d simulator bridge
+   docker compose logs --tail=60 simulator bridge
+   ```
+   Tunggu log backfill simulator dan pesan bahwa publikasi live dimulai.
+   Simulator menyemai data historis 7 hari jika belum ada, lalu mengirim
+   telemetri 30 Device melalui MQTT. Bridge meneruskan data ke Kafka dan
+   menyimpan telemetry mentah ke MongoDB.
 
-Untuk kelompok 3 orang, dua peran boleh digabung. Peran bersifat saran, tetapi **setiap anggota wajib memiliki minimal satu komponen** yang terlihat dari riwayat commit Git.
+4. **Mulai Spark Streaming**
+   ```bash
+   docker compose up --build -d spark-streaming
+   docker compose logs --tail=60 spark-streaming
+   ```
+   Tunggu sampai log menyatakan query window 1m dan 10m dimulai. Beri stream
+   waktu 2–3 menit untuk menghasilkan agregasi awal.
 
-## Berkas yang Dikumpulkan
+5. **Inisialisasi dan mulai Airflow serta dashboard**
+   ```bash
+   docker compose up --build -d airflow-init
+   docker compose ps -a airflow-init
+   ```
+   Lanjutkan setelah `airflow-init` berstatus `Exited (0)`; itu menandakan
+   migrasi selesai. Kemudian jalankan:
 
-```text
-PID-C-XX/
-├── docker-compose.yml       # sistem berjalan dengan `docker compose up`
-├── README.md                # langkah menjalankan dari nol
-├── laporan.md               # arsitektur, skema, temuan data quality, analisis
-├── slides.pdf
-├── video-demo.(mp4|link)    # maksimal 5 menit, cadangan bila demo langsung gagal
-├── refleksi/                # satu berkas per anggota: NIM_Nama.md
-└── src/ ...                 # simulator, bridge, spark, dags, dashboard, sql
-```
+   ```bash
+   docker compose up --build -d airflow-webserver airflow-scheduler dashboard
+   docker compose ps -a
+   docker compose exec airflow-scheduler airflow dags list
+   docker compose exec airflow-scheduler airflow dags list-import-errors
+   docker compose exec airflow-scheduler airflow dags list-runs -d cnc_pandas_etl
+   ```
 
-`laporan.md` minimal memuat: diagram arsitektur, skema pesan, star schema, ringkasan data quality (disisipkan vs. tertangkap), hasil tantangan signature, tiga temuan berbasis data, dan pernyataan penggunaan AI.
+   Pastikan DAG `cnc_pandas_etl` terdaftar dan run terbaru berstatus `success`.
+   Jika UI Airflow menampilkan 0 DAG tetapi perintah CLI sudah menampilkan DAG,
+   refresh browser dengan Ctrl+Shift+R. Jangan gunakan hasil batch ETL sebelum
+   run berhasil.
 
-Jangan mengumpulkan volume database, virtual environment, atau kata sandi pribadi. Gunakan `.env.example` untuk kredensial.
+6. **Buka aplikasi**
+   - Dashboard CNC: <http://localhost:5000>. Gunakan untuk melihat status 10
+     mesin, Health Index/RUL, tren, downtime/alert, produksi, dan Data Quality.
+     Kartu live diperbarui setiap 4 detik.
+   - Airflow Web UI: <http://localhost:8080>. Gunakan untuk melihat DAG dan
+     status task ETL. Kredensial default lokal: `admin` / `admin` (atau nilai
+     yang ditetapkan di `.env`).
+   - Alur penggunaan dashboard dan skenario CNC-01/CNC-03/CNC-07/CNC-09
+     dijelaskan langkah demi langkah pada [Bab 7 laporan](laporan.md#7-reproduksi-sistem-dan-panduan-demo-dashboard).
 
-## Kebijakan AI Generatif
+7. **Hentikan stack dengan aman**
+   ```bash
+   docker compose down
+   ```
+   Tunggu sampai perintah selesai sebelum mematikan Docker Desktop atau laptop.
+   Perintah ini mempertahankan volume database dan checkpoint. Jangan tambahkan
+   `--volumes` kecuali memang ingin menghapus semua data lokal.
 
-AI generatif **boleh digunakan dengan pengungkapan**. Cantumkan di `laporan.md` bagian mana yang dibantu AI dan alat apa yang dipakai. Setiap anggota harus mampu menjelaskan komponen miliknya saat sesi tanya jawab; ketidakmampuan menjelaskan memengaruhi nilai kontribusi individu.
+---
 
-## Penilaian
+## 4. Menjalankan Pengujian (Automated Tests)
 
-Lihat [RUBRIK.md](RUBRIK.md).
-
-## Menjalankan Dashboard CNC
-
-Salin `.env.example` menjadi `.env` bila ingin mengganti kredensial lokal, lalu
-jalankan seluruh stack dari root repository:
-
-```powershell
-docker compose up --build -d
-docker compose ps
-```
-
-Dashboard tersedia di <http://localhost:5000> dan Airflow di
-<http://localhost:8080> (akun lokal bawaan `admin` / `admin`). Dashboard
-mengambil window 1m/10m dari tabel Spark `rt_window_metrics`, alert live dari
-`rt_active_alerts`, serta histori, downtime, dan audit dari `cnc_dwh`.
-Data awal akan muncul setelah simulator backfill dan DAG `cnc_pandas_etl`
-selesai berjalan. Tombol **Trigger Manual ETL Refresh** meminta Airflow
-menjadwalkan DAG tersebut melalui REST API; status task dapat dipantau di UI
-Airflow.
-
-Untuk menghentikan stack:
-
-```powershell
-docker compose down
-```
-
-Perintah di atas mempertahankan volume database. Jangan gunakan `--volumes`
-kecuali memang ingin menghapus data lokal.
-
-### Pengujian
-
-Pasang kebutuhan Python dan jalankan seluruh tes:
-
-```powershell
+### Unit & Seam Tests (Lokal)
+Pasang dependensi Python komponen lalu jalankan suite pengujian:
+```bash
 python -m pip install -r src/dashboard/requirements.txt -r src/warehouse/requirements.txt
-python -m pytest -q
+python -m unittest discover -s tests -v
 ```
 
-Tes dashboard mencakup HTTP API, aturan RUL saat status `DOWN`, kueri PostgreSQL,
-dan alur simulator → ETL → dashboard. Tes bootstrap basis data membutuhkan
-Docker dan dijalankan terpisah dengan `RUN_DB_INTEGRATION=1`.
+### Warehouse Database Integration Tests (via Docker Compose Profile)
+Untuk memverifikasi inisialisasi MySQL + PostgreSQL, *idempotent upsert* `WarehouseLoader`, dan kueri analitik `WarehouseRepository` pada kontainer terisolasi:
+```bash
+MYSQL_PUBLISHED_PORT=13306 POSTGRES_PUBLISHED_PORT=15432 \
+  docker compose --project-name cnc-warehouse-test --profile test run --build --rm warehouse-integration-tests
+docker compose --project-name cnc-warehouse-test down --volumes
+```
 
-### Deliverable
+---
 
-- [laporan.md](laporan.md) berisi template laporan yang perlu dilengkapi dengan
-  angka aktual dari hasil run.
-- [refleksi/](refleksi/) berisi template refleksi untuk tiga anggota.
+## 5. Struktur Direktori & Deliverable
+
+```text
+.
+├── docker-compose.yml          # Orkestrasi kontainer end-to-end
+├── .env.example                # Template variabel lingkungan (tanpa rahasia pribadi)
+├── README.md                   # Panduan menjalankan sistem dari nol
+├── laporan.md                  # Laporan tertulis (arsitektur, skema, DQ, RUL, temuan, AI disclosure)
+├── refleksi/                   # Refleksi individu per anggota (format: NIM_Nama.md)
+├── airflow/
+│   ├── Dockerfile              # Image kustom Airflow + dependensi ETL
+│   └── dags/cnc_etl_dag.py     # DAG terjadwal (@hourly) ETL Pandas + Data Quality + RUL
+├── src/
+│   ├── common/                 # Utilitas sinkronisasi kesiapan TCP antar-layanan
+│   ├── mosquitto/              # Konfigurasi broker MQTT Eclipse Mosquitto
+│   ├── simulator/              # Simulator 30 sensor CNC, backfill 7 hari & dirty data injector
+│   ├── bridge/                 # MQTT-to-Kafka & MongoDB raw ingestion bridge
+│   ├── spark/                  # PySpark Structured Streaming (window 1m/10m, Health Index, alert)
+│   ├── mysql/init/             # DDL & seed master data OLTP (`machine`, `device`)
+│   ├── postgres/init/          # DDL Star Schema (`dim_*`, `fact_*`, `dq_audit_summary`, `rt_*`)
+│   ├── warehouse/              # Modul Pandas ETL, DQ rules, OLS RUL, WarehouseLoader & Repository
+│   └── dashboard/              # Aplikasi Flask + REST API + UI real-time & historis
+└── tests/                      # Unit, seam, dan database integration tests
+```

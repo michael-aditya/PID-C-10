@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 COPY src/warehouse/requirements.txt /tmp/warehouse-requirements.txt

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from datetime import timedelta
 
 import pendulum
@@ -28,6 +29,27 @@ def _read_mysql_records(connection, table: str, fields: tuple[str, ...]) -> list
         cursor.close()
 
 
+def _wait_for_initial_backfill(raw_db, timeout_seconds: float = 90.0) -> None:
+    """Wait briefly on cold start if the simulator is still seeding the 7-day backfill."""
+    backfill_days = int(os.getenv("BACKFILL_DAYS", "7"))
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        has_raw = raw_db["telemetry_raw"].count_documents({}, limit=1) > 0
+        if backfill_days <= 0:
+            if has_raw:
+                return
+        else:
+            has_backfill_raw = (
+                raw_db["telemetry_raw"].count_documents({"source": "backfill"}, limit=1) > 0
+            )
+            has_backfill_audit = (
+                raw_db["injection_audit_log"].count_documents({"source": "backfill"}, limit=1) > 0
+            )
+            if has_raw and (not has_backfill_raw or has_backfill_audit):
+                return
+        time.sleep(2.0)
+
+
 def run_cnc_etl() -> dict[str, int]:
     mongo_client = MongoClient(os.getenv("MONGO_URI", "mongodb://mongodb:27017/"))
     try:
@@ -37,6 +59,7 @@ def run_cnc_etl() -> dict[str, int]:
             user=os.getenv("MYSQL_USER", "cnc_app"),
             password=os.getenv("MYSQL_PASSWORD", "cnc_app_password"),
             database=os.getenv("MYSQL_DATABASE", "cnc_master"),
+            charset="utf8mb4",
             cursorclass=pymysql.cursors.DictCursor,
         )
         try:
@@ -48,6 +71,7 @@ def run_cnc_etl() -> dict[str, int]:
             )
             try:
                 raw_db = mongo_client[os.getenv("MONGO_DB", "cnc_raw")]
+                _wait_for_initial_backfill(raw_db)
                 raw_readings = list(raw_db["telemetry_raw"].find({}, {"_id": 0}))
                 audit_log = list(raw_db["injection_audit_log"].find({}, {"_id": 0}))
                 master_machines = _read_mysql_records(
@@ -75,6 +99,7 @@ with DAG(
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     schedule="@hourly",
     catchup=False,
+    is_paused_upon_creation=False,
     max_active_runs=1,
     default_args={"owner": "anggota-3", "retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["cnc", "etl", "data-quality"],

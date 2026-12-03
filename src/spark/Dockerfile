@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openjdk-17-jre-headless \
@@ -19,4 +19,4 @@ COPY common /app/common
 COPY spark /app/spark
 RUN mkdir -p /app/data/streaming /app/data/checkpoints
 
-CMD ["python", "/app/common/wait_for.py", "kafka:29092", "--", "python", "-m", "spark.streaming_job"]
+CMD ["python", "/app/common/wait_for.py", "kafka:29092", "postgres:5432", "--", "python", "-m", "spark.streaming_job"]

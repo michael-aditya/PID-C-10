@@ -47,6 +47,28 @@ def _records(values: Iterable[Mapping[str, Any]] | pd.DataFrame) -> list[dict[st
     return [dict(value) for value in values]
 
 
+def _dataframe_to_records(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    """Convert a DataFrame into DB-API-safe Python dictionaries with None instead of NaN/NaT."""
+    if frame.empty:
+        return []
+    cleaned_rows: list[dict[str, Any]] = []
+    for raw_row in frame.to_dict(orient="records"):
+        row: dict[str, Any] = {}
+        for key, value in raw_row.items():
+            if isinstance(value, (dict, list, tuple)):
+                row[key] = value
+            elif pd.isna(value):
+                row[key] = None
+            elif isinstance(value, pd.Timestamp):
+                row[key] = value.to_pydatetime()
+            elif hasattr(value, "item") and not isinstance(value, datetime):
+                row[key] = value.item()
+            else:
+                row[key] = value
+        cleaned_rows.append(row)
+    return cleaned_rows
+
+
 def _is_iso_timestamp(value: Any) -> bool:
     if not isinstance(value, str):
         return False
@@ -287,12 +309,14 @@ def _aggregate_hourly(frame: pd.DataFrame) -> pd.DataFrame:
             base[column] = None
     if "latest_status" not in base:
         base["latest_status"] = "UNKNOWN"
+    else:
+        base["latest_status"] = base["latest_status"].fillna("UNKNOWN")
     base["parts_per_hour"] = base["parts_produced"]
     base["health_index"] = base.apply(
         lambda row: compute_health_index(
-            row["avg_vibration_mms"],
-            row["avg_spindle_temp_c"],
-            row["avg_load_pct"],
+            float(row["avg_vibration_mms"]) if pd.notna(row["avg_vibration_mms"]) else None,
+            float(row["avg_spindle_temp_c"]) if pd.notna(row["avg_spindle_temp_c"]) else None,
+            float(row["avg_load_pct"]) if pd.notna(row["avg_load_pct"]) else None,
         ),
         axis=1,
     )
@@ -520,21 +544,33 @@ def load_cnc_etl_result(
     alerts = result["fact_alert"]
     times: list[datetime] = []
     if not hourly.empty:
-        times.extend(hourly["hour_start"].tolist())
+        times.extend(
+            ts.to_pydatetime() if isinstance(ts, pd.Timestamp) else ts
+            for ts in hourly["hour_start"].dropna().tolist()
+        )
     if not downtime.empty:
-        times.extend(downtime["start_time"].tolist())
-        times.extend(downtime["end_time"].dropna().tolist())
+        times.extend(
+            ts.to_pydatetime() if isinstance(ts, pd.Timestamp) else ts
+            for ts in downtime["start_time"].dropna().tolist()
+        )
+        times.extend(
+            ts.to_pydatetime() if isinstance(ts, pd.Timestamp) else ts
+            for ts in downtime["end_time"].dropna().tolist()
+        )
     if not alerts.empty:
-        times.extend(alerts["event_timestamp"].tolist())
+        times.extend(
+            ts.to_pydatetime() if isinstance(ts, pd.Timestamp) else ts
+            for ts in alerts["event_timestamp"].dropna().tolist()
+        )
     time_count = 0
     if times:
         time_count = loader.ensure_time_dimension(min(times), max(times))
 
-    hourly_count = loader.upsert_machine_hourly(hourly.to_dict(orient="records"))
-    downtime_count = loader.upsert_downtime_events(downtime.to_dict(orient="records"))
-    alert_count = loader.upsert_alerts(alerts.to_dict(orient="records"))
+    hourly_count = loader.upsert_machine_hourly(_dataframe_to_records(hourly))
+    downtime_count = loader.upsert_downtime_events(_dataframe_to_records(downtime))
+    alert_count = loader.upsert_alerts(_dataframe_to_records(alerts))
     dq_count = loader.upsert_dq_audit_summaries(
-        result["dq_audit_summary"].to_dict(orient="records")
+        _dataframe_to_records(result["dq_audit_summary"])
     )
     return {
         **dimension_counts,
