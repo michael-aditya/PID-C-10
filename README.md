@@ -120,3 +120,50 @@ AI generatif **boleh digunakan dengan pengungkapan**. Cantumkan di `laporan.md` 
 ## Penilaian
 
 Lihat [RUBRIK.md](RUBRIK.md).
+
+## Menjalankan Dashboard CNC
+
+Salin `.env.example` menjadi `.env` bila ingin mengganti kredensial lokal, lalu
+jalankan seluruh stack dari root repository:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+Dashboard tersedia di <http://localhost:5000> dan Airflow di
+<http://localhost:8080> (akun lokal bawaan `admin` / `admin`). Dashboard
+mengambil window 1m/10m dari tabel Spark `rt_window_metrics`, alert live dari
+`rt_active_alerts`, serta histori, downtime, dan audit dari `cnc_dwh`.
+Data awal akan muncul setelah simulator backfill dan DAG `cnc_pandas_etl`
+selesai berjalan. Tombol **Trigger Manual ETL Refresh** meminta Airflow
+menjadwalkan DAG tersebut melalui REST API; status task dapat dipantau di UI
+Airflow.
+
+Untuk menghentikan stack:
+
+```powershell
+docker compose down
+```
+
+Perintah di atas mempertahankan volume database. Jangan gunakan `--volumes`
+kecuali memang ingin menghapus data lokal.
+
+### Pengujian
+
+Pasang kebutuhan Python dan jalankan seluruh tes:
+
+```powershell
+python -m pip install -r src/dashboard/requirements.txt -r src/warehouse/requirements.txt
+python -m pytest -q
+```
+
+Tes dashboard mencakup HTTP API, aturan RUL saat status `DOWN`, kueri PostgreSQL,
+dan alur simulator → ETL → dashboard. Tes bootstrap basis data membutuhkan
+Docker dan dijalankan terpisah dengan `RUN_DB_INTEGRATION=1`.
+
+### Deliverable
+
+- [laporan.md](laporan.md) berisi template laporan yang perlu dilengkapi dengan
+  angka aktual dari hasil run.
+- [refleksi/](refleksi/) berisi template refleksi untuk tiga anggota.
