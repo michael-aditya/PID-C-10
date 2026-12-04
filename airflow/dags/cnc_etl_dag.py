@@ -72,8 +72,8 @@ def run_cnc_etl() -> dict[str, int]:
             try:
                 raw_db = mongo_client[os.getenv("MONGO_DB", "cnc_raw")]
                 _wait_for_initial_backfill(raw_db)
-                raw_readings = list(raw_db["telemetry_raw"].find({}, {"_id": 0}))
-                audit_log = list(raw_db["injection_audit_log"].find({}, {"_id": 0}))
+                raw_readings = raw_db["telemetry_raw"].find({}, {"_id": 0}, batch_size=5000)
+                audit_log = raw_db["injection_audit_log"].find({}, {"_id": 0}, batch_size=5000)
                 master_machines = _read_mysql_records(
                     mysql_connection, "machine", MACHINE_FIELDS
                 )

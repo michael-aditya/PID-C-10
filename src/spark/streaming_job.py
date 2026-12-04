@@ -28,7 +28,8 @@ KAFKA_PACKAGE = f"org.apache.spark:spark-sql-kafka-0-10_2.12:{SPARK_VERSION}"
 def build_spark_session() -> SparkSession:
     spark = (
         SparkSession.builder.appName("CNC-Predictive-Maintenance-Streaming")
-        .master("local[*]")
+        .master(os.getenv("SPARK_MASTER", "local[2]"))
+        .config("spark.driver.memory", os.getenv("SPARK_DRIVER_MEMORY", "768m"))
         .config("spark.sql.shuffle.partitions", "4")
         .config("spark.jars.packages", KAFKA_PACKAGE)
         .config("spark.sql.session.timeZone", "UTC")

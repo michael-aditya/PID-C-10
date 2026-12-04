@@ -2,7 +2,13 @@
 
 Pipeline data *end-to-end* untuk pemantauan siber-fisik dan *predictive maintenance* pada **10 mesin CNC (`CNC-01` s/d `CNC-10`)** dengan **30 perangkat sensor simulasi** (`vibration`, `spindle`, dan `production_counter`), dibangun menggunakan Docker Compose untuk Tugas Akhir mata kuliah **Pengolahan dan Integrasi Data (PID)**.
 
-Dokumen spesifikasi topik dan rubrik penilaian dapat dilihat pada [TOPIK-2.md](TOPIK-2.md), [SPEC.md](SPEC.md), dan [RUBRIK.md](RUBRIK.md).
+Dokumen spesifikasi topik dan rubrik penilaian dapat dilihat pada [Instructions/TOPIK-2.md](Instructions/TOPIK-2.md), [Agentic Stuff/SPEC.md](Agentic%20Stuff/SPEC.md), dan [Instructions/RUBRIK.md](Instructions/RUBRIK.md).
+
+## Video Demo Sistem
+
+[![Demo Sistem End-to-End PID-C-10 — Predictive Maintenance Lini CNC](https://img.youtube.com/vi/nbtwLvdqsM0/hqdefault.jpg)](https://youtu.be/nbtwLvdqsM0)
+
+> Klik gambar di atas untuk memutar video demo: <https://youtu.be/nbtwLvdqsM0>
 
 ---
 
@@ -28,6 +34,11 @@ Simulator Python (30 sensor, 1 msg/dtk + backfill 7 hari + 6 tipe dirty data)
                                               Flask Dashboard (`http://localhost:5000`)
 ```
 
+Diagram teknis yang lebih rinci dengan gaya hitam-putih formal tersedia sebagai
+sumber PlantUML di [`diagrams/`](diagrams/): [arsitektur end-to-end](diagrams/architecture-overview.puml),
+[alur streaming](diagrams/streaming-ingestion.puml), [batch ETL dan Data Quality](diagrams/batch-etl-quality.puml),
+dan [relasi Star Schema](diagrams/warehouse-star-schema.puml).
+
 ### Komponen Utama & Tantangan Signature
 - **Skala Simulasi**: 10 mesin CNC × 3 sensor = **30 perangkat** (~1 pesan/detik/perangkat pada jalur *live*), ditambah *seeding* otomatis **7 hari data historis** saat *startup* dengan skenario degradasi bertahap pada `CNC-03` (mencapai ambang kritis `7.1 mm/s` dan status `DOWN`), `CNC-07` (`RUL < 48 jam`, memicu `MAINTENANCE_DUE_RUL`), dan `CNC-09` (awal keausan).
 - **6 Jenis Data Kotor Terkendali**: `missing_value`, `duplicate`, `out_of_range`, `stuck_sensor` ($\ge 4$ nilai identik berturut-turut), `inconsistent_format`, dan `late_event` (`> 120 detik`), direkonsiliasi terhadap `injection_audit_log`.
@@ -44,7 +55,7 @@ Simulator Python (30 sensor, 1 msg/dtk + backfill 7 hari + 6 tipe dirty data)
 
 | Anggota | Peran & Tanggung Jawab | Komponen Kode Utama |
 | :--- | :--- | :--- |
-| **Anggota 1** | Ingestion & Stream Processing | `src/simulator/`, `src/bridge/`, `src/mosquitto/`, `src/spark/` (Tiket 01 & 02) |
+| **Anggota 1 — Michael Aditya Patria Wijanarko (`245150300111011`)** | Ingestion & Stream Processing | `src/simulator/`, `src/bridge/`, `src/mosquitto/`, `src/spark/` (Tiket 01 & 02) |
 | **Anggota 2** | Storage, Master Data & Star Schema Warehouse | `src/mysql/`, `src/postgres/`, `src/warehouse/loader.py`, `src/warehouse/repository.py` (Tiket 03 & 04) |
 | **Anggota 3** | Orchestration, Data Quality, Signature Analytics & Dashboard | `airflow/`, `src/warehouse/etl.py`, `src/dashboard/`, `laporan.md`, `refleksi/` (Tiket 05 & 06) |
 
@@ -70,6 +81,8 @@ Simulator Python (30 sensor, 1 msg/dtk + backfill 7 hari + 6 tipe dirty data)
    Ganti path dengan lokasi clone. Semua service memiliki nilai default lokal,
    jadi `.env` opsional. Jika ingin mengubahnya, salin `.env.example` ke `.env`
    dan jangan bagikan atau commit kredensial lokal.
+
+   Untuk laptop dengan RAM terbatas, Anda dapat membangun *image* secara berurutan terlebih dahulu dengan `COMPOSE_PARALLEL_LIMIT=1 docker compose build`, lalu menjalankan layanan secara bertahap.
 
 2. **Nyalakan database dan broker terlebih dahulu**
    ```bash
@@ -141,11 +154,17 @@ Simulator Python (30 sensor, 1 msg/dtk + backfill 7 hari + 6 tipe dirty data)
 
 ## 4. Menjalankan Pengujian (Automated Tests)
 
-### Unit & Seam Tests (Lokal)
+### Unit & Seam Tests (Lokal atau via Container Image)
 Pasang dependensi Python komponen lalu jalankan suite pengujian:
 ```bash
 python -m pip install -r src/dashboard/requirements.txt -r src/warehouse/requirements.txt
 python -m unittest discover -s tests -v
+```
+Jika tidak ingin memasang `pandas` dan `flask` di Python host, jalankan suite ETL dan Dashboard langsung melalui *image* yang sudah di-*build*:
+```bash
+python3 -m unittest tests/test_bridge.py tests/test_simulator_seam.py tests/test_simulator_runtime.py tests/test_spark_metrics.py tests/test_end_to_end_t01_t02.py tests/test_database_initialization.py -v
+docker compose run --rm --no-deps -v "$PWD/tests:/opt/airflow/tests:ro" -v "$PWD/docker-compose.yml:/opt/airflow/docker-compose.yml:ro" -v "$PWD/airflow/dags:/opt/airflow/airflow/dags:ro" airflow-scheduler python -m unittest discover -s /opt/airflow/tests -p "test_etl_seam.py" -v
+docker compose run --rm --no-deps -e PYTHONPATH=/app -v "$PWD/tests:/app/tests:ro" dashboard python -m unittest discover -s /app/tests -p "test_dashboard.py" -v
 ```
 
 ### Warehouse Database Integration Tests (via Docker Compose Profile)
@@ -162,11 +181,14 @@ docker compose --project-name cnc-warehouse-test down --volumes
 
 ```text
 .
-├── docker-compose.yml          # Orkestrasi kontainer end-to-end
+├── docker-compose.yml          # Orkestrasi kontainer end-to-end (dengan batas mem_limit)
 ├── .env.example                # Template variabel lingkungan (tanpa rahasia pribadi)
 ├── README.md                   # Panduan menjalankan sistem dari nol
 ├── laporan.md                  # Laporan tertulis (arsitektur, skema, DQ, RUL, temuan, AI disclosure)
+├── diagrams/                   # Sumber diagram arsitektur & Star Schema (.puml)
 ├── refleksi/                   # Refleksi individu per anggota (format: NIM_Nama.md)
+├── Instructions/               # Dokumen tugas & rubrik resmi dosen (TOPIK-2.md, RUBRIK.md)
+├── Agentic Stuff/              # Artefak perancangan teknis & tiket (SPEC.md, tickets/)
 ├── airflow/
 │   ├── Dockerfile              # Image kustom Airflow + dependensi ETL
 │   └── dags/cnc_etl_dag.py     # DAG terjadwal (@hourly) ETL Pandas + Data Quality + RUL

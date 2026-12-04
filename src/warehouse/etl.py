@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import gc
 from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
@@ -79,10 +80,11 @@ def _is_iso_timestamp(value: Any) -> bool:
     return parsed.tzinfo is not None and parsed.utcoffset() is not None
 
 
-def _normalize_timestamp(value: Any) -> pd.Timestamp:
-    parsed = pd.to_datetime(value, utc=True, format="mixed", errors="coerce")
-    if pd.isna(parsed):
-        raise ValueError("Invalid telemetry timestamp: %r" % (value,))
+def _normalize_timestamp_series(series: pd.Series) -> pd.Series:
+    parsed = pd.to_datetime(series, utc=True, format="mixed", errors="coerce")
+    if parsed.isna().any():
+        bad_value = series.loc[parsed.isna()].iloc[0]
+        raise ValueError("Invalid telemetry timestamp: %r" % (bad_value,))
     return parsed
 
 
@@ -112,8 +114,9 @@ def _flatten_readings(
         return pd.DataFrame()
 
     frame = pd.DataFrame(flattened)
-    frame["timestamp"] = frame["timestamp_raw"].map(_normalize_timestamp)
-    frame["ingested_at"] = frame["ingested_at_raw"].map(_normalize_timestamp)
+    del flattened
+    frame["timestamp"] = _normalize_timestamp_series(frame["timestamp_raw"])
+    frame["ingested_at"] = _normalize_timestamp_series(frame["ingested_at_raw"])
     frame["inconsistent_timestamp"] = ~frame["timestamp_iso"]
     frame.sort_values(["device_id", "timestamp"], kind="stable", inplace=True)
 
@@ -147,11 +150,6 @@ def _clean_readings(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int], 
     frame["status"] = normalized_status.mask(missing_status)
     frame["status"] = frame.groupby("device_id", sort=False)["status"].ffill()
     frame["status"] = frame["status"].fillna("UNKNOWN")
-    frame["timestamp"] = frame["timestamp"].map(
-        lambda value: value.isoformat().replace("+00:00", "Z")
-    )
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
-    frame["hour_start"] = frame["timestamp"].dt.floor("h")
 
     late_mask = (frame["ingested_at"] - frame["timestamp"]).dt.total_seconds().gt(120)
     caught["late_event"] = int(late_mask.sum())
@@ -396,7 +394,10 @@ def run_cnc_etl_pipeline(
     flattened.attrs["duplicate_count"] = duplicate_count
 
     cleaned, caught, field_counts = _clean_readings(flattened)
+    del flattened
     hourly = _aggregate_hourly(cleaned)
+    del cleaned
+    gc.collect()
     audit = _records(injection_audit_log)
     injected = {
         fault_type: sum(1 for entry in audit if entry.get("fault_type") == fault_type)

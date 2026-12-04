@@ -2,7 +2,7 @@
 
 ## 1. Ringkasan
 
-- Kelompok / anggota: [isi nama lengkap dan NIM seluruh anggota PID-C-10]
+- Kelompok / anggota: `PID-C-10` — Michael Aditya Patria Wijanarko (`245150300111011`), [isi nama lengkap dan NIM Anggota 2], [isi nama lengkap dan NIM Anggota 3]
 - Topik / varian: Topik 2A — Industrial Predictive Maintenance, lini CNC.
 - Periode data warehouse: 2026-11-26 13:00 sampai 2026-12-03 14:00 UTC
   (170 jam pada `dim_time`; analisis harian memakai 2026-11-27 sampai 2026-12-03).
@@ -13,6 +13,9 @@
   `docker compose up -d airflow-init`, kemudian
   `docker compose up -d airflow-webserver airflow-scheduler dashboard`.
 - Commit untuk reproduksi: [isi hash commit dari `git log --oneline`]
+- Video demo sistem (*end-to-end*): <https://youtu.be/nbtwLvdqsM0> (tautan juga tersedia pada [`link to demo video.md`](link%20to%20demo%20video.md))
+
+[![Demo Sistem End-to-End PID-C-10 — Predictive Maintenance Lini CNC](https://img.youtube.com/vi/nbtwLvdqsM0/hqdefault.jpg)](https://youtu.be/nbtwLvdqsM0)
 - Ringkasan hasil dan kendala utama: Pipeline memproses 10 mesin dan 30 perangkat.
   Run ETL `scheduled__2026-12-03T13:00:00+00:00` sukses pada 2026-12-03
   14:02:45 UTC. CNC-03 terukur `DOWN` dengan RUL 0 jam; CNC-07 masih `RUN`
@@ -27,18 +30,40 @@
 
 ```mermaid
 flowchart LR
-    SIM[Simulator CNC] -->|MQTT| BR[Bridge]
-    BR -->|Kafka| K[cnc.telemetry.raw]
-    BR --> M[(MongoDB raw + injection audit)]
-    K --> SP[Spark Structured Streaming]
-    SP --> RT[(PostgreSQL real-time serving)]
-    M --> AF[Airflow DAG + Pandas ETL]
-    MY[(MySQL master data)] --> AF
-    AF --> DW[(PostgreSQL cnc_dwh star schema)]
-    RT --> WEB[Flask Dashboard]
-    DW --> WEB
-    WEB -->|manual trigger| AF
+    SIM[Simulator CNC<br/>10 mesin / 30 Device]
+    MQTT[Mosquitto MQTT]
+    BR[Ingestion Bridge]
+    K[Kafka<br/>cnc.telemetry.raw]
+    SP[Spark Structured Streaming]
+    M[(MongoDB<br/>telemetry_raw + injection_audit_log)]
+    MY[(MySQL<br/>machine + device)]
+    AF[Airflow DAG<br/>cnc_pandas_etl]
+    PG[(PostgreSQL<br/>cnc_dwh + rt_* serving)]
+    WEB[Flask Dashboard]
+
+    SIM -->|telemetry live| MQTT
+    MQTT -->|subscribe| BR
+    BR -->|publish| K
+    BR -->|live raw| M
+    SIM -->|7-day backfill + audit| M
+    K -->|consume stream| SP
+    SP -->|window metrics + alerts| PG
+    M -->|raw + ground-truth audit| AF
+    MY -->|master references| AF
+    AF -->|facts + DQ summary| PG
+    PG -->|batch + realtime reads| WEB
+    WEB -.->|manual refresh via REST API| AF
+
+    classDef mono fill:#ffffff,stroke:#111111,color:#111111,stroke-width:1.5px;
+    class SIM,MQTT,BR,K,SP,M,MY,AF,PG,WEB mono;
+    linkStyle default stroke:#111111,stroke-width:1.4px;
 ```
+
+Sumber diagram teknis hitam-putih yang dapat dirender atau diedit tersedia di
+[`diagrams/`](diagrams/): [arsitektur end-to-end](diagrams/architecture-overview.puml),
+[jalur streaming](diagrams/streaming-ingestion.puml),
+[batch ETL dan Data Quality](diagrams/batch-etl-quality.puml), serta
+[relasi Star Schema](diagrams/warehouse-star-schema.puml).
 
 Simulator menerbitkan Telemetry Reading dari 10 Machine dan 30 Device. Data
 historis hasil backfill disimpan di MongoDB dengan `source="backfill"`, sedangkan
@@ -628,26 +653,38 @@ stop database sebelum selesai memakai dashboard. Untuk sesi baru setelah
   healthy pada pemeriksaan. Scheduler sempat berstatus `health: starting`,
   tetapi CLI Airflow kemudian menampilkan DAG `cnc_pandas_etl` aktif dan run
   sukses.
-- Kendala resource: stack Docker berat untuk laptop. Shutdown mendadak
-  meninggalkan log checkpoint Spark 1m dan 10m tidak lengkap. Kedua folder
-  checkpoint dipindahkan ke folder cadangan, kemudian Spark kembali menulis
-  metrik. Volume database dipertahankan.
+- Kendala resource: stack Docker berat untuk laptop saat dijalankan lama.
+  Untuk mencegah *swap thrashing* dan kegagalan build pada versi terbaru, kode
+  final telah disesuaikan: base image Python dikunci ke `python:3.11-slim-bookworm`
+  (untuk OpenJDK 17 PySpark), pembatasan memori kontainer (`mem_limit` pada
+  Kafka, MongoDB, Spark, dan Airflow), cache MongoDB dibatasi 512 MB
+  (`--wiredTigerCacheSizeGB 0.5`), worker Airflow Webserver diturunkan menjadi `1`,
+  Spark dijalankan dengan `local[2]`, *healthcheck* `airflow-scheduler`
+  diarahkan ke endpoint ringan `http://localhost:8974/health`, pembacaan MongoDB
+  pada DAG menggunakan *cursor* (`batch_size=5000`), serta parsing timestamp pada
+  `src/warehouse/etl.py` telah divektorisasi.
+  Pada sesi pengukuran 2026-12-03, shutdown mendadak sempat meninggalkan log
+  checkpoint Spark 1m dan 10m tidak lengkap; kedua folder checkpoint dipindahkan
+  ke folder cadangan dan volume database tetap dipertahankan.
+- Video demo end-to-end (Docker Compose startup, aliran streaming & batch, verifikasi database, dan Dashboard Flask): <https://youtu.be/nbtwLvdqsM0>
 - Untuk menghentikan sistem tanpa menghapus data:
   `docker compose down`. Jangan menambahkan `--volumes` kecuali memang ingin
   menghapus seluruh volume database dan data lokal.
 
 ## 9. Pengungkapan Penggunaan AI
 
-AI generatif digunakan: Ya. Alat: AI assistant melalui Copilot SDK di VS Code.
-Model: [isi nama model dari antarmuka yang digunakan; tidak tercatat dalam
-pengukuran ini].
+AI generatif digunakan: Ya. Alat: Google Antigravity dan Copilot SDK di VS Code.
+Model: [isi nama model spesifik jika diperlukan].
 
-Bagian yang dibantu: diagnosis kegagalan ETL terkait MySQL DictCursor,
-penambahan tes regresi untuk loader warehouse, panduan menjalankan stack,
-pengambilan data empiris dari database, dan penyusunan draf laporan ini.
+Bagian yang dibantu: perancangan spesifikasi awal, diagnosis kegagalan ETL
+terkait MySQL DictCursor dan kompatibilitas image `bookworm`, optimasi batas
+resource Docker dan vektorisasi `etl.py`, penambahan tes regresi untuk loader
+warehouse, panduan menjalankan stack, pengambilan data empiris dari database,
+dan penyusunan draf laporan ini.
 Perubahan yang diadopsi dan diverifikasi meliputi penanganan hasil DictCursor
-sebagai mapping di `src/warehouse/loader.py` dan tes regresi di
-`tests/test_database_initialization.py`; suite 37 tes berakhir `OK` dengan
-4 skip dan run ETL berikutnya sukses. Anggota perlu meninjau draf, mengisi
-identitas/model yang tepat, serta memastikan dapat menjelaskan dan
-mempertanggungjawabkan implementasi yang dikumpulkan.
+sebagai mapping di `src/warehouse/loader.py`, sanitasi `NaN`/`NaT`, filter
+`latest_run` pada `dq_audit_summary`, dan tes regresi di
+`tests/test_database_initialization.py` serta pengujian end-to-end Docker Compose.
+Anggota meninjau draf, melengkapi identitas/refleksi masing-masing, serta
+memastikan dapat menjelaskan dan mempertanggungjawabkan implementasi yang
+dikumpulkan.

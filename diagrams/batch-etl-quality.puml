@@ -1,0 +1,41 @@
+@startuml
+title PID-C-10 | Batch ETL, Data Quality, dan Signature Analytics
+
+left to right direction
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam linetype ortho
+skinparam componentStyle rectangle
+
+database "MongoDB\ntelemetry_raw\ninjection_audit_log" as MONGO
+database "MySQL\nmachine | device" as MYSQL
+component "Airflow DAG\ncnc_pandas_etl" as DAG
+component "Extract\nraw telemetry +\nmaster references" as EXTRACT
+component "Data Quality\n6 rule checks" as DQ
+component "Clean + aggregate\nnormalize status/time\nhourly per machine" as CLEAN
+component "Signature analytics\nHealth Index\nOLS RUL 48 jam" as ANALYTICS
+database "PostgreSQL cnc_dwh\nfact_machine_hourly\nfact_downtime_event\nfact_alert" as FACTS
+database "dq_audit_summary\ninjected vs caught" as AUDIT
+
+MONGO --> EXTRACT : telemetry + ground truth
+MYSQL --> EXTRACT : reference data
+DAG --> EXTRACT : orchestrates
+EXTRACT --> DQ
+DQ --> CLEAN : repair / normalize
+CLEAN --> ANALYTICS
+ANALYTICS --> FACTS : hourly metrics,\nRUL, downtime, alerts
+DQ --> AUDIT : counts per run\nand fault type
+
+note bottom of DQ
+missing_value | duplicate | out_of_range
+stuck_sensor | inconsistent_format | late_event
+end note
+
+note bottom of AUDIT
+unmatched_count is stored as the absolute difference
+between injected and caught counts in the measured version.
+It is not a validated precision/recall metric.
+end note
+@enduml
