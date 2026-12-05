@@ -11,6 +11,6 @@
 
 ## 2. Video Presentasi Kelompok
 
-[![Presentasi Proyek Akhir PID-C-10 — Predictive Maintenance Lini CNC](https://img.youtube.com/vi/[ID_VIDEO_YOUTUBE]/hqdefault.jpg)](https://youtu.be/[ID_VIDEO_YOUTUBE])
+[![Presentasi Proyek Akhir PID-C-10 — Predictive Maintenance Lini CNC](https://img.youtube.com/vi/Beu_SiCgx_g/hqdefault.jpg)](https://youtu.be/Beu_SiCgx_g)
 
-- **Tautan Video Presentasi**: <https://youtu.be/[ID_VIDEO_YOUTUBE]>
+- **Tautan Video Presentasi**: <https://youtu.be/Beu_SiCgx_g>
