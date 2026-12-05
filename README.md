@@ -56,7 +56,7 @@ dan [relasi Star Schema](diagrams/warehouse-star-schema.puml).
 | Anggota | Peran & Tanggung Jawab | Komponen Kode Utama |
 | :--- | :--- | :--- |
 | **Anggota 1 — Michael Aditya Patria Wijanarko (`245150300111011`)** | Ingestion & Stream Processing | `src/simulator/`, `src/bridge/`, `src/mosquitto/`, `src/spark/` (Tiket 01 & 02) |
-| **Anggota 2 — Farel Paris Hutajulu (`2451503001111003`)** | Storage, Master Data & Star Schema Warehouse | `src/mysql/`, `src/postgres/`, `src/warehouse/loader.py`, `src/warehouse/repository.py` (Tiket 03 & 04) |
+| **Anggota 2 — Farel Paris Hutajulu (`245150301111003`)** | Storage, Master Data & Star Schema Warehouse | `src/mysql/`, `src/postgres/`, `src/warehouse/loader.py`, `src/warehouse/repository.py` (Tiket 03 & 04) |
 | **Anggota 3 — Ayu Halimatus Sa'diyah (`245150300111012`)** | Orchestration, Data Quality, Signature Analytics & Dashboard | `airflow/`, `src/warehouse/etl.py`, `src/dashboard/`, `laporan.md`, `refleksi/` (Tiket 05 & 06) |
 
 ---
