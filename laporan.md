@@ -2,7 +2,7 @@
 
 ## 1. Ringkasan
 
-- Kelompok / anggota: `PID-C-10` — Michael Aditya Patria Wijanarko (`245150300111011`), [isi nama lengkap dan NIM Anggota 2], Ayu Halimatus Sa'diyah (`245150300111012`)
+- Kelompok / anggota: `PID-C-10` — Michael Aditya Patria Wijanarko (`245150300111011`), Farel Paris Hutajulu (`245150301111003`), Ayu Halimatus Sa'diyah (`245150300111012`)
 - Topik / varian: Topik 2A — Industrial Predictive Maintenance, lini CNC.
 - Periode data warehouse: 2026-11-26 13:00 sampai 2026-12-03 14:00 UTC
   (170 jam pada `dim_time`; analisis harian memakai 2026-11-27 sampai 2026-12-03).
